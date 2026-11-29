@@ -31,8 +31,8 @@ pub struct SessionId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackContext {
     Live,
-    NewReplay,
-    Replay(SessionId),
+    NewReplay(Duration),
+    Replay(SessionId, Duration),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -60,17 +60,22 @@ struct Entry {
     lifetime: Lifetime,
 }
 
+struct Session {
+    deadline: Instant,
+    offset: Duration,
+}
+
 #[derive(Default)]
 struct Entries {
     by_token: HashMap<String, Entry>,
     by_url: HashMap<(Option<SessionId>, (String, String)), String>,
-    sessions: HashMap<SessionId, Instant>,
+    sessions: HashMap<SessionId, Session>,
     next_session: u64,
 }
 
 impl Entries {
     fn cleanup(&mut self, now: Instant) {
-        self.sessions.retain(|_, deadline| *deadline > now);
+        self.sessions.retain(|_, session| session.deadline > now);
         self.by_token.retain(|_, entry| match entry.lifetime {
             Lifetime::Live(deadline) => deadline > now,
             Lifetime::Replay(id) => self.sessions.contains_key(&id),
@@ -138,13 +143,13 @@ impl TokenStore {
         entries.cleanup(now);
         let owner = match context {
             PlaybackContext::Live => None,
-            PlaybackContext::NewReplay => Some(SessionId(
+            PlaybackContext::NewReplay(_) => Some(SessionId(
                 entries
                     .next_session
                     .checked_add(1)
                     .ok_or(TokenStoreError::Capacity)?,
             )),
-            PlaybackContext::Replay(id) => {
+            PlaybackContext::Replay(id, _) => {
                 if !entries.sessions.contains_key(&id) {
                     return Err(TokenStoreError::Unavailable);
                 }
@@ -185,7 +190,18 @@ impl TokenStore {
             result.push(token.clone());
         }
         if let Some(id) = owner {
-            entries.sessions.insert(id, now + TTL);
+            let offset = match context {
+                PlaybackContext::NewReplay(offset) | PlaybackContext::Replay(_, offset) => offset,
+                PlaybackContext::Live => Duration::ZERO,
+            };
+            entries
+                .sessions
+                .entry(id)
+                .or_insert(Session {
+                    deadline: now + TTL,
+                    offset,
+                })
+                .deadline = now + TTL;
             entries.next_session = entries.next_session.max(id.0);
         }
         Ok(result)
@@ -206,10 +222,13 @@ impl TokenStore {
             .ok_or(TokenStoreError::Unavailable)?;
         let (deadline, context) = match &mut entry.lifetime {
             Lifetime::Live(deadline) => (deadline, PlaybackContext::Live),
-            Lifetime::Replay(id) => (
-                sessions.get_mut(id).ok_or(TokenStoreError::Unavailable)?,
-                PlaybackContext::Replay(*id),
-            ),
+            Lifetime::Replay(id) => {
+                let session = sessions.get_mut(id).ok_or(TokenStoreError::Unavailable)?;
+                (
+                    &mut session.deadline,
+                    PlaybackContext::Replay(*id, session.offset),
+                )
+            }
         };
         if *deadline <= now {
             return Err(TokenStoreError::Unavailable);

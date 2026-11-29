@@ -189,7 +189,7 @@ async fn concurrent_channels_share_one_authentication_and_tvod_parses() {
         channel_id: "channel".to_owned(),
     };
     assert_eq!(
-        client.tvod_url(&programme, 1_000).await.expect("tvod"),
+        client.tvod_url(&programme).await.expect("tvod"),
         "http://media/tvod.m3u8"
     );
     let requests = provider.requests.lock().expect("request lock");

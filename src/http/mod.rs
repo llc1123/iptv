@@ -16,7 +16,7 @@ use axum::{
 };
 use feeds::{channels, healthz, logo, xmltv};
 use proxy::{forward, query_value};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{RwLock, mpsc, oneshot};
 
 pub struct AppState {
@@ -146,14 +146,14 @@ async fn replay(
         return RequestError::new("epg-replay", format!("unknown programme {programme_id}"))
             .into_response();
     };
-    match state.epg.tvod_url(programme, programme.start_time_ms).await {
+    match state.epg.tvod_url(programme).await {
         Ok(url) => {
             forward(
                 &state,
                 request,
                 Resource {
                     url,
-                    context: PlaybackContext::NewReplay,
+                    context: PlaybackContext::NewReplay(Duration::ZERO),
                 },
             )
             .await
@@ -206,14 +206,15 @@ async fn replay_at(state: &AppState, channel_id: &str, value: &str, request: Req
         )
         .into_response();
     };
-    match state.epg.tvod_url(programme, timestamp).await {
+    let offset = Duration::from_millis(timestamp.abs_diff(programme.start_time_ms));
+    match state.epg.tvod_url(programme).await {
         Ok(url) => {
             forward(
                 state,
                 request,
                 Resource {
                     url,
-                    context: PlaybackContext::NewReplay,
+                    context: PlaybackContext::NewReplay(offset),
                 },
             )
             .await

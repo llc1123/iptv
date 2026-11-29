@@ -3,6 +3,7 @@
 use super::tokens::{CAPACITY, PlaybackContext, TokenStore, TokenStoreError};
 use reqwest::Url;
 use std::collections::HashMap;
+use std::time::Duration;
 
 /// Largest upstream playlist the proxy reads.
 pub const PLAYLIST_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -25,6 +26,15 @@ pub fn rewrite_playlist(
     let text = String::from_utf8_lossy(body)
         .replace("\r\n", "\n")
         .replace('\r', "\n");
+    let offset = match context {
+        PlaybackContext::Live => Duration::ZERO,
+        PlaybackContext::NewReplay(offset) | PlaybackContext::Replay(_, offset) => offset,
+    };
+    let text = if offset.is_zero() {
+        text
+    } else {
+        super::seek::trim_playlist(&text, offset)?
+    };
     let mut parts = Vec::new();
     let mut resources = Vec::new();
     let mut indexes = HashMap::new();
@@ -112,7 +122,7 @@ mod tests {
                 body.as_bytes(),
                 &Url::parse("http://up/replay.m3u8").unwrap(),
                 &store,
-                PlaybackContext::NewReplay,
+                PlaybackContext::NewReplay(Duration::ZERO),
             ),
             Err(TokenStoreError::Capacity)
         );
@@ -127,8 +137,13 @@ mod tests {
             "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\nsegment.ts\n"
                 .repeat(super::super::tokens::CAPACITY)
         );
-        let rewritten =
-            rewrite_playlist(body.as_bytes(), &base, &store, PlaybackContext::NewReplay).unwrap();
+        let rewritten = rewrite_playlist(
+            body.as_bytes(),
+            &base,
+            &store,
+            PlaybackContext::NewReplay(Duration::ZERO),
+        )
+        .unwrap();
         let text = String::from_utf8(rewritten).unwrap();
         let references: Vec<_> = text
             .split("/_hls/")
