@@ -1,5 +1,6 @@
 use super::parse::{attribute, attributes, byte_range, quoted, tag};
 use super::{Invalid, TokenStoreError};
+use reqwest::Url;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -14,7 +15,7 @@ pub(super) struct Segments<'a> {
     key: Option<(&'a str, bool)>,
     map: Option<&'a str>,
     pub(super) range: Option<&'a str>,
-    previous_range: Option<(&'a str, u64)>,
+    previous_range: Option<(Url, u64)>,
 }
 
 impl<'a> Segments<'a> {
@@ -50,7 +51,10 @@ impl<'a> Segments<'a> {
                     return Err(Invalid);
                 }
                 if let Some(iv) = attribute(&attrs, "IV") {
-                    let hex = iv.strip_prefix("0x").ok_or(Invalid)?;
+                    let hex = iv
+                        .strip_prefix("0x")
+                        .or_else(|| iv.strip_prefix("0X"))
+                        .ok_or(Invalid)?;
                     if hex.is_empty()
                         || hex.len() > 32
                         || !hex.bytes().all(|b| b.is_ascii_hexdigit())
@@ -123,23 +127,31 @@ impl<'a> Segments<'a> {
         Ok(header.join("\n") + "\n")
     }
 
-    pub(super) fn push(&mut self, uri: &'a str, offset: Duration) -> Result<(), TokenStoreError> {
+    pub(super) fn push(
+        &mut self,
+        uri: &'a str,
+        offset: Duration,
+        base: &Url,
+    ) -> Result<(), TokenStoreError> {
         let end = self
             .elapsed
             .checked_add(self.duration.take().ok_or(Invalid)?)
             .ok_or(Invalid)?;
         if let Some(value) = self.range.take() {
+            let mut resolved = base.join(uri).map_err(|_| Invalid)?;
+            resolved.set_fragment(None);
             let (length, start) = byte_range(value)?;
             let start = match start {
                 Some(start) => start,
                 None => {
                     self.previous_range
-                        .filter(|(previous, _)| *previous == uri)
+                        .as_ref()
+                        .filter(|(previous, _)| *previous == resolved)
                         .ok_or(Invalid)?
                         .1
                 }
             };
-            self.previous_range = Some((uri, start.checked_add(length).ok_or(Invalid)?));
+            self.previous_range = Some((resolved, start.checked_add(length).ok_or(Invalid)?));
             self.pending
                 .push(format!("#EXT-X-BYTERANGE:{length}@{start}"));
         } else {

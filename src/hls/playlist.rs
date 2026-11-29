@@ -33,7 +33,7 @@ pub fn rewrite_playlist(
     let text = if offset.is_zero() {
         text
     } else {
-        super::seek::trim_playlist(&text, offset)?
+        super::seek::trim_playlist(&text, offset, base_url)?
     };
     let mut parts = Vec::new();
     let mut resources = Vec::new();

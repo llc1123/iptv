@@ -1,5 +1,62 @@
 use super::*;
 
+fn trim_playlist(text: &str, offset: Duration) -> Result<String, TokenStoreError> {
+    super::trim_playlist(
+        text,
+        offset,
+        &Url::parse("http://upstream.test/index.m3u8").unwrap(),
+    )
+}
+
+#[test]
+fn nonzero_seek_removes_master_hint_but_zero_offset_preserves_it() {
+    let master =
+        "#EXTM3U\n#EXT-X-START:TIME-OFFSET=600\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmedia.m3u8\n";
+    assert_eq!(trim_playlist(master, Duration::ZERO).unwrap(), master);
+    let rewritten = trim_playlist(master, Duration::from_secs(601)).unwrap();
+    assert!(!rewritten.contains("#EXT-X-START:"));
+    assert!(rewritten.contains("media.m3u8"));
+}
+
+#[test]
+fn endlist_may_precede_segments_and_trailing_comments() {
+    for text in [
+        "#EXTM3U\n#EXT-X-ENDLIST\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\na\n#EXTINF:10,\nb\n#trailer\n",
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\na\n#EXTINF:10,\nb\n#EXT-X-ENDLIST\n#trailer\n",
+    ] {
+        let result = trim_playlist(text, Duration::from_secs(11)).unwrap();
+        assert_eq!(uris(&result), ["b"]);
+        assert!(result.contains("#trailer\n"));
+        assert_eq!(
+            trim_playlist(&format!("{text}#EXT-X-ENDLIST\n"), Duration::from_secs(11)),
+            Err(Invalid)
+        );
+    }
+}
+
+#[test]
+fn aes_iv_accepts_both_hexadecimal_prefixes() {
+    for prefix in ["0x", "0X"] {
+        let text = format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\",IV={prefix}01\n#EXTINF:10,\na\n#EXTINF:10,\nb\n#EXT-X-ENDLIST\n"
+        );
+        let result = trim_playlist(&text, Duration::from_secs(10)).unwrap();
+        assert_eq!(uris(&result), ["b"]);
+        assert!(result.contains(&format!("IV={prefix}01")));
+    }
+}
+
+#[test]
+fn implicit_ranges_accept_equivalent_resource_references() {
+    for uri in ["./file", "http://upstream.test/file", "other/../file"] {
+        let text = format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n#EXT-X-BYTERANGE:100@7\nfile\n#EXTINF:10,\n#EXT-X-BYTERANGE:50\n{uri}\n#EXT-X-ENDLIST\n"
+        );
+        let result = trim_playlist(&text, Duration::from_secs(10)).unwrap();
+        assert!(result.contains(&format!("#EXT-X-BYTERANGE:50@107\n{uri}\n")));
+    }
+}
+
 const MEDIA: &str = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:41\n#EXT-X-START:TIME-OFFSET=-2\n#EXTINF:10,\na.ts\n#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:10Z\n#EXTINF:10,\nb.ts\n#EXTINF:5,\nc.ts\n#EXT-X-ENDLIST\n";
 
 fn uris(text: &str) -> Vec<&str> {

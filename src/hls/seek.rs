@@ -1,6 +1,7 @@
 //! Finite media playlist seeking without changing segment bytes.
 
 use super::tokens::TokenStoreError::{self, Invalid};
+use reqwest::Url;
 use std::time::Duration;
 
 #[path = "seek/parse.rs"]
@@ -12,7 +13,11 @@ use parse::{decimal, number, set_sequence, tag};
 use segments::Segments;
 
 /// Retains the segment containing `offset`, preserving its decoding context.
-pub(super) fn trim_playlist(text: &str, offset: Duration) -> Result<String, TokenStoreError> {
+pub(super) fn trim_playlist(
+    text: &str,
+    offset: Duration,
+    base: &Url,
+) -> Result<String, TokenStoreError> {
     if offset.is_zero() {
         return Ok(text.to_owned());
     }
@@ -21,7 +26,10 @@ pub(super) fn trim_playlist(text: &str, offset: Duration) -> Result<String, Toke
         return Err(Invalid);
     }
     if is_master(&lines)? {
-        return Ok(text.to_owned());
+        return Ok(text
+            .split_inclusive('\n')
+            .filter(|line| tag(line.trim()) != "#EXT-X-START")
+            .collect());
     }
     let mut header = Vec::new();
     let (mut sequence, mut discontinuity) = (None, None);
@@ -29,9 +37,6 @@ pub(super) fn trim_playlist(text: &str, offset: Duration) -> Result<String, Toke
     let (mut ended, mut target) = (false, false);
     for line in lines {
         let (name, value) = line.split_once(':').unwrap_or((line, ""));
-        if ended && !line.is_empty() {
-            return Err(Invalid);
-        }
         if matches!(
             name,
             "#EXT-X-MEDIA-SEQUENCE" | "#EXT-X-DISCONTINUITY-SEQUENCE"
@@ -75,7 +80,12 @@ pub(super) fn trim_playlist(text: &str, offset: Duration) -> Result<String, Toke
                 segments.range = Some(value);
             }
             "#EXT-X-KEY" | "#EXT-X-MAP" => segments.initialization(line)?,
-            "#EXT-X-ENDLIST" => ended = true,
+            "#EXT-X-ENDLIST" => {
+                if ended {
+                    return Err(Invalid);
+                }
+                ended = true;
+            }
             "#EXTM3U"
             | "#EXT-X-SKIP"
             | "#EXT-X-PART"
@@ -89,7 +99,7 @@ pub(super) fn trim_playlist(text: &str, offset: Duration) -> Result<String, Toke
             _ if line.is_empty() || line.starts_with('#') => {
                 segments.metadata(line, &mut header);
             }
-            _ => segments.push(line, offset)?,
+            _ => segments.push(line, offset, base)?,
         }
     }
     if !ended || !target {
