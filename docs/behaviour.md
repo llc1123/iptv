@@ -73,6 +73,14 @@ succeeds when at least one window answered, and the failed count is logged, so a
 successful `POST /metadata/sync` or a completed refresh does not mean every
 window was fetched. Only a cycle where nothing succeeded is an error.
 
+## Catch-up start time
+
+Catch-up requests use `utc` (or the `start` alias) as the requested playback
+start, including positions inside a programme. The guide selects the programme
+covering that instant; its ID and end time accompany the requested start time
+in the provider's TVOD request. `/stream/...?utc=...` uses the same path.
+Programme-ID replay URLs request the programme from its original start.
+
 ## Replay resource lifetime
 
 Each replay or catch-up request opens a playback session. Its master and media

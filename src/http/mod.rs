@@ -146,7 +146,7 @@ async fn replay(
         return RequestError::new("epg-replay", format!("unknown programme {programme_id}"))
             .into_response();
     };
-    match state.epg.tvod_url(programme).await {
+    match state.epg.tvod_url(programme, programme.start_time_ms).await {
         Ok(url) => {
             forward(
                 &state,
@@ -206,7 +206,7 @@ async fn replay_at(state: &AppState, channel_id: &str, value: &str, request: Req
         )
         .into_response();
     };
-    match state.epg.tvod_url(programme).await {
+    match state.epg.tvod_url(programme, timestamp).await {
         Ok(url) => {
             forward(
                 state,
