@@ -57,6 +57,38 @@ fn implicit_ranges_accept_equivalent_resource_references() {
     }
 }
 
+#[test]
+fn skipped_date_anchor_is_advanced_to_first_retained_segment() {
+    for (anchor, expected) in [
+        ("2026-01-01T00:00:00Z", "2026-01-01T00:00:10.125Z"),
+        ("2026-01-01T08:00:00+08:00", "2026-01-01T08:00:10.125+08:00"),
+    ] {
+        let text = format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXT-X-PROGRAM-DATE-TIME:{anchor}\n#EXTINF:10.125,\na\n#EXTINF:10,\nb\n#EXTINF:10,\nc\n#EXT-X-ENDLIST\n"
+        );
+        let result = trim_playlist(&text, Duration::from_secs(11)).unwrap();
+        assert_eq!(uris(&result), ["b", "c"]);
+        assert!(
+            result.contains(&format!("#EXT-X-PROGRAM-DATE-TIME:{expected}\n")),
+            "{result}"
+        );
+        assert_eq!(result.matches("#EXT-X-PROGRAM-DATE-TIME:").count(), 1);
+        let reset = text.replace(
+            "#EXTINF:10,\nb",
+            "#EXT-X-PROGRAM-DATE-TIME:2026-01-02T00:00:00Z\n#EXTINF:10,\nb",
+        );
+        let result = trim_playlist(&reset, Duration::from_secs(11)).unwrap();
+        assert!(result.contains("#EXT-X-PROGRAM-DATE-TIME:2026-01-02T00:00:00Z\n"));
+        assert_eq!(result.matches("#EXT-X-PROGRAM-DATE-TIME:").count(), 1);
+        let unanchored = text.replace(&format!("#EXT-X-PROGRAM-DATE-TIME:{anchor}\n"), "");
+        assert!(
+            !trim_playlist(&unanchored, Duration::from_secs(11))
+                .unwrap()
+                .contains("#EXT-X-PROGRAM-DATE-TIME:")
+        );
+    }
+}
+
 const MEDIA: &str = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:41\n#EXT-X-START:TIME-OFFSET=-2\n#EXTINF:10,\na.ts\n#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:10Z\n#EXTINF:10,\nb.ts\n#EXTINF:5,\nc.ts\n#EXT-X-ENDLIST\n";
 
 fn uris(text: &str) -> Vec<&str> {

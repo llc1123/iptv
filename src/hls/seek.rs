@@ -80,6 +80,7 @@ pub(super) fn trim_playlist(
                 segments.range = Some(value);
             }
             "#EXT-X-KEY" | "#EXT-X-MAP" => segments.initialization(line)?,
+            "#EXT-X-PROGRAM-DATE-TIME" => segments.date(line, value)?,
             "#EXT-X-ENDLIST" => {
                 if ended {
                     return Err(Invalid);
