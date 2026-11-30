@@ -5,15 +5,21 @@ async fn replay_owners_isolate_identical_urls_and_reuse_only_within_session() {
     let store = TokenStore::default();
     let values = [pair("http://up/media.m3u8", ".m3u8")];
     let first = store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(
+            &values,
+            PlaybackContext::NewReplay(Duration::from_secs(600)),
+        )
         .unwrap();
     let second = store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(&values, PlaybackContext::NewReplay(Duration::ZERO))
         .unwrap();
     let live = store
         .register_batch(&values, PlaybackContext::Live)
         .unwrap();
     let context = store.resolve(&first[0]).unwrap().context;
+    assert!(
+        matches!(context, PlaybackContext::Replay(_, offset) if offset == Duration::from_secs(600))
+    );
     assert_ne!(first, second);
     assert_ne!(first, live);
     assert_eq!(store.register_batch(&values, context).unwrap(), first);
@@ -32,7 +38,7 @@ async fn idle_session_expires_at_boundary_and_registration_cannot_revive_it() {
     let store = TokenStore::default();
     let values = [pair("http://up/media.m3u8", ".m3u8")];
     let old = store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(&values, PlaybackContext::NewReplay(Duration::ZERO))
         .unwrap();
     let context = store.resolve(&old[0]).unwrap().context;
     tokio::time::advance(TTL).await;
@@ -43,7 +49,7 @@ async fn idle_session_expires_at_boundary_and_registration_cannot_revive_it() {
         Err(TokenStoreError::Unavailable)
     );
     let fresh = store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(&values, PlaybackContext::NewReplay(Duration::ZERO))
         .unwrap();
     assert_ne!(old, fresh);
     assert!(store.resolve(&fresh[0]).is_ok());
@@ -62,10 +68,10 @@ async fn registration_reclaims_expired_sessions_below_capacity() {
         pair("http://up/last.ts", ".ts"),
     ];
     store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(&values, PlaybackContext::NewReplay(Duration::ZERO))
         .unwrap();
     store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(&values, PlaybackContext::NewReplay(Duration::ZERO))
         .unwrap();
     tokio::time::advance(TTL).await;
     store
@@ -83,14 +89,14 @@ fn empty_and_invalid_replays_allocate_no_session() {
     let store = TokenStore::default();
     assert_eq!(
         store
-            .register_batch(&[], PlaybackContext::NewReplay)
+            .register_batch(&[], PlaybackContext::NewReplay(Duration::ZERO))
             .unwrap(),
         Vec::<String>::new()
     );
     assert_eq!(
         store.register_batch(
             &[pair(&"x".repeat(URL_MAX_BYTES + 1), "")],
-            PlaybackContext::NewReplay
+            PlaybackContext::NewReplay(Duration::ZERO)
         ),
         Err(TokenStoreError::Invalid)
     );
@@ -107,10 +113,14 @@ fn full_replay_store_preserves_published_resources_and_rejects_new_owners() {
         .map(|i| pair(&format!("http://up/{i}.ts"), ".ts"))
         .collect();
     let published = store
-        .register_batch(&values, PlaybackContext::NewReplay)
+        .register_batch(&values, PlaybackContext::NewReplay(Duration::ZERO))
         .unwrap();
     let context = store.resolve(&published[0]).unwrap().context;
-    for owner in [PlaybackContext::Live, PlaybackContext::NewReplay, context] {
+    for owner in [
+        PlaybackContext::Live,
+        PlaybackContext::NewReplay(Duration::ZERO),
+        context,
+    ] {
         assert_eq!(
             store.register_batch(&[pair("http://up/new.ts", ".ts")], owner),
             Err(TokenStoreError::Capacity)
@@ -132,7 +142,7 @@ async fn capacity_evicts_live_resources_even_when_replay_session_is_older() {
     let replay = store
         .register_batch(
             &[pair("http://up/replay.ts", ".ts")],
-            PlaybackContext::NewReplay,
+            PlaybackContext::NewReplay(Duration::ZERO),
         )
         .unwrap();
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -146,7 +156,7 @@ async fn capacity_evicts_live_resources_even_when_replay_session_is_older() {
     let added = store
         .register_batch(
             &[pair("http://up/new.ts", ".ts")],
-            PlaybackContext::NewReplay,
+            PlaybackContext::NewReplay(Duration::ZERO),
         )
         .unwrap();
     assert!(store.resolve(&replay[0]).is_ok());

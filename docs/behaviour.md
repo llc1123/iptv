@@ -77,9 +77,19 @@ window was fetched. Only a cycle where nothing succeeded is an error.
 
 Catch-up requests use `utc` (or the `start` alias) as the requested playback
 start, including positions inside a programme. The guide selects the programme
-covering that instant; its ID and end time accompany the requested start time
-in the provider's TVOD request. `/stream/...?utc=...` uses the same path.
-Programme-ID replay URLs request the programme from its original start.
+covering that instant. The provider returns the complete programme even when
+given an interior start time, so the server requests the complete programme and
+applies the relative offset to its media playlists. `/stream/...?utc=...` uses
+the same path. Programme-ID replay URLs play from the original start.
+
+Segments before the requested position are omitted. A standard `EXT-X-START`
+hint carries the remaining offset inside the first segment; players that ignore
+it start at that segment's beginning (at most one segment early).
+Seeking requires a complete finite media playlist. Unsupported or malformed
+seek timelines fail instead of silently restarting the programme.
+The supported seek profile includes identity AES-128 segments, clear init maps,
+byte ranges and discontinuities. Delta/low-latency playlists, encrypted init
+maps and non-identity encryption are rejected for nonzero seek offsets.
 
 ## Replay resource lifetime
 

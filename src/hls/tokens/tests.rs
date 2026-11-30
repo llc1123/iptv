@@ -9,7 +9,7 @@ async fn replay_activity_keeps_unread_future_segments_available() {
         b"#EXTM3U\n#EXTINF:240,\nfirst.ts\n#EXTINF:240,\nsecond.ts\n#EXTINF:240,\nlast.ts\n#EXT-X-ENDLIST\n",
         &reqwest::Url::parse("http://upstream.test/replay.m3u8").unwrap(),
         &store,
-        PlaybackContext::NewReplay,
+        PlaybackContext::NewReplay(Duration::ZERO),
     )
     .unwrap();
     let playlist = String::from_utf8(playlist).unwrap();

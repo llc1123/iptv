@@ -310,10 +310,10 @@ impl EpgClient {
             .map_err(|error| EpgError::Parse(format!("hls address: {error}")))
     }
 
-    /// Resolves a programme's TVOD playback address at the requested start time.
-    pub async fn tvod_url(&self, programme: &Programme, start_ms: i64) -> Result<String, EpgError> {
+    /// Resolves the complete programme's TVOD playback address.
+    pub async fn tvod_url(&self, programme: &Programme) -> Result<String, EpgError> {
         let session = self.ensure_session().await?;
-        let start_time = (start_ms / 1_000).to_string();
+        let start_time = (programme.start_time_ms / 1_000).to_string();
         let end_time = (programme.end_time_ms / 1_000).to_string();
         let body = self
             .post_form(
