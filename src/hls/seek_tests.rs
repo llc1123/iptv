@@ -62,6 +62,8 @@ fn skipped_date_anchor_is_advanced_to_first_retained_segment() {
     for (anchor, expected) in [
         ("2026-01-01T00:00:00Z", "2026-01-01T00:00:10.125Z"),
         ("2026-01-01T08:00:00+08:00", "2026-01-01T08:00:10.125+08:00"),
+        ("2026-01-01T00:00:00", "2026-01-01T00:00:10.125"),
+        ("2026-01-01T23:59:59.999", "2026-01-02T00:00:10.124"),
     ] {
         let text = format!(
             "#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXT-X-PROGRAM-DATE-TIME:{anchor}\n#EXTINF:10.125,\na\n#EXTINF:10,\nb\n#EXTINF:10,\nc\n#EXT-X-ENDLIST\n"

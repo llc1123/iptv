@@ -4,6 +4,8 @@ use super::tokens::TokenStoreError::{self, Invalid};
 use reqwest::Url;
 use std::time::Duration;
 
+#[path = "seek/date.rs"]
+mod date;
 #[path = "seek/parse.rs"]
 mod parse;
 #[path = "seek/segments.rs"]
