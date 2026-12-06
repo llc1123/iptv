@@ -60,7 +60,7 @@ pub(crate) async fn forward(state: &AppState, request: Request, resource: Resour
         {
             Ok(body) => body,
             Err(error) => {
-                tracing::warn!(%error, "HLS playlist rewrite failed");
+                tracing::warn!(?error, "HLS playlist rewrite failed");
                 return RequestError::new("hls-proxy", "playlist rewrite failed").into_response();
             }
         };
