@@ -234,27 +234,31 @@ fn malformed_and_unsupported_manifests_are_invalid_even_after_selected_segment()
         "#EXTINF:10,\na\n#EXTINF:10,\n#EXTINF:10,\nb",
     ];
     for body in bodies {
-        let text = format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n{body}\n#EXT-X-ENDLIST\n");
-        assert_eq!(
-            trim_playlist(&text, Duration::from_secs(1)),
-            Err(Invalid),
-            "{body}"
-        );
+        for ending in ["", "#EXT-X-ENDLIST\n"] {
+            let text = format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n{body}\n{ending}");
+            assert_eq!(
+                trim_playlist(&text, Duration::from_secs(1)),
+                Err(Invalid),
+                "{body}"
+            );
+        }
     }
 }
 
 #[test]
-fn live_empty_and_out_of_range_playlists_are_invalid() {
+fn empty_and_out_of_range_playlists_are_invalid() {
     for text in [
-        MEDIA.replace("#EXT-X-ENDLIST\n", ""),
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n".to_owned(),
         "#EXTM3U\n#EXT-X-ENDLIST\n".to_owned(),
     ] {
         assert_eq!(trim_playlist(&text, Duration::from_secs(1)), Err(Invalid));
     }
     for seconds in [25, 26, u64::MAX] {
-        assert_eq!(
-            trim_playlist(MEDIA, Duration::from_secs(seconds)),
-            Err(Invalid)
-        );
+        for text in [MEDIA.to_owned(), MEDIA.replace("#EXT-X-ENDLIST\n", "")] {
+            assert_eq!(
+                trim_playlist(&text, Duration::from_secs(seconds)),
+                Err(Invalid)
+            );
+        }
     }
 }

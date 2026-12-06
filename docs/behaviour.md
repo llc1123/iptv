@@ -85,8 +85,14 @@ the same path. Programme-ID replay URLs play from the original start.
 Segments before the requested position are omitted. A standard `EXT-X-START`
 hint carries the remaining offset inside the first segment; players that ignore
 it start at that segment's beginning (at most one segment early).
-Seeking requires a complete finite media playlist. Unsupported or malformed
-seek timelines fail instead of silently restarting the programme.
+Seeking supports completed media playlists and growing programme playlists
+whose beginning remains available. Growing playlists retain the absence of
+`EXT-X-ENDLIST`, so players can refresh them as segments arrive; refreshes apply
+the same programme-relative offset and preserve segment sequence and decoding
+context. The requested position must fall within the currently listed segments.
+Sliding windows that remove the programme's beginning cannot preserve this
+relative timeline. Unsupported or malformed seek timelines fail instead of
+silently restarting the programme.
 The supported seek profile includes identity AES-128 segments, clear init maps,
 byte ranges and discontinuities. Delta/low-latency playlists, encrypted init
 maps and non-identity encryption are rejected for nonzero seek offsets.
