@@ -21,6 +21,7 @@ pub struct ProviderState {
     pub fail_bad_programmes: AtomicBool,
     pub fail_all_programmes: AtomicBool,
     pub seek_media: AtomicBool,
+    pub replay_media: std::sync::Mutex<Option<String>>,
 }
 
 pub async fn read_request(stream: &mut TcpStream) -> std::io::Result<RequestRecord> {
@@ -113,6 +114,7 @@ pub fn response_for(request: &RequestRecord, address: SocketAddr, state: &Provid
         "/tvod.m3u8" if state.seek_media.load(Ordering::Relaxed) => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nreplay/variant.m3u8\n".into(),
         "/tvod.m3u8" => "#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"replay/root.key\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nreplay/media.m3u8\n".into(),
         "/replay/variant.m3u8" => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nmedia.m3u8\n".into(),
+        "/replay/media.m3u8" if state.replay_media.lock().unwrap().is_some() => state.replay_media.lock().unwrap().clone().unwrap(),
         "/replay/media.m3u8" if state.seek_media.load(Ordering::Relaxed) => "#EXTM3U\n#EXT-X-TARGETDURATION:600\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:600,\nfirst.ts\n#EXTINF:600,\nsecond.ts\n#EXTINF:600,\nlast.ts\n#EXT-X-ENDLIST\n".into(),
         "/replay/media.m3u8" => "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"media.key\"\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:240,\nfirst.ts\n#EXTINF:240,\nsecond.ts\n#EXTINF:240,\nlast.ts\n#EXT-X-ENDLIST\n".into(),
         "/replay/root.key" => "root-key".into(),
