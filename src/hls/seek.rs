@@ -1,4 +1,4 @@
-//! Finite media playlist seeking without changing segment bytes.
+//! Media playlist seeking without changing segment bytes.
 
 use super::tokens::TokenStoreError::{self, Invalid};
 use reqwest::Url;
@@ -105,10 +105,14 @@ pub(super) fn trim_playlist(
             _ => segments.push(line, offset, base)?,
         }
     }
-    if !ended || !target {
+    if !target {
         return Err(Invalid);
     }
-    segments.finish(header, sequence, discontinuity)
+    let mut output = segments.finish(header, sequence, discontinuity)?;
+    if ended {
+        output.push_str("#EXT-X-ENDLIST\n");
+    }
+    Ok(output)
 }
 
 fn is_master(lines: &[&str]) -> Result<bool, TokenStoreError> {
@@ -149,3 +153,7 @@ fn is_master(lines: &[&str]) -> Result<bool, TokenStoreError> {
 #[cfg(test)]
 #[path = "seek_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "seek_growing_tests.rs"]
+mod growing_tests;

@@ -130,7 +130,6 @@ impl<'a> Segments<'a> {
         }
         header.extend(self.output);
         header.extend(self.pending);
-        header.push("#EXT-X-ENDLIST".to_owned());
         Ok(header.join("\n") + "\n")
     }
 
