@@ -36,7 +36,7 @@ pub(super) fn trim_playlist(
     let mut header = Vec::new();
     let (mut sequence, mut discontinuity) = (None, None);
     let mut segments = Segments::default();
-    let (mut ended, mut target) = (false, false);
+    let (mut ended, mut target, mut vod) = (false, false, false);
     for line in lines {
         let (name, value) = line.split_once(':').unwrap_or((line, ""));
         if matches!(
@@ -65,7 +65,11 @@ pub(super) fn trim_playlist(
                 header.push(line.to_owned());
             }
             "#EXT-X-PLAYLIST-TYPE" if !matches!(value, "VOD" | "EVENT") => return Err(Invalid),
-            "#EXT-X-PLAYLIST-TYPE" | "#EXT-X-INDEPENDENT-SEGMENTS" => {
+            "#EXT-X-PLAYLIST-TYPE" => {
+                vod |= value == "VOD";
+                header.push(line.to_owned());
+            }
+            "#EXT-X-INDEPENDENT-SEGMENTS" => {
                 header.push(line.to_owned());
             }
             "#EXTINF" => {
@@ -105,7 +109,7 @@ pub(super) fn trim_playlist(
             _ => segments.push(line, offset, base)?,
         }
     }
-    if !target {
+    if !target || (vod && !ended) {
         return Err(Invalid);
     }
     let mut output = segments.finish(header, sequence, discontinuity)?;
