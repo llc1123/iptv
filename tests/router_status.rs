@@ -113,6 +113,7 @@ async fn refresh_reports_partial_and_total_failure_then_clears_error() {
     sync(&fixture).await;
     let failed = status(&fixture).await;
     assert_eq!(failed["guide"]["failed_windows"], 5);
+    assert_eq!(failed["guide"]["last_error"], "programme_windows_failed");
     assert_eq!(
         failed["guide"]["last_success_at"],
         partial["guide"]["last_success_at"]
@@ -124,6 +125,21 @@ async fn refresh_reports_partial_and_total_failure_then_clears_error() {
     fixture
         .provider_state
         .fail_all_programmes
+        .store(false, Ordering::Relaxed);
+    fixture
+        .provider_state
+        .fail_channels
+        .store(true, Ordering::Relaxed);
+    sync(&fixture).await;
+    let channel_failure = status(&fixture).await;
+    assert_eq!(channel_failure["guide"]["failed_windows"], 5);
+    assert_eq!(
+        channel_failure["guide"]["last_error"],
+        "provider_refresh_failed"
+    );
+    fixture
+        .provider_state
+        .fail_channels
         .store(false, Ordering::Relaxed);
     fixture
         .provider_state

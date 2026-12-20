@@ -20,6 +20,7 @@ pub struct RequestRecord {
 pub struct ProviderState {
     pub fail_bad_programmes: AtomicBool,
     pub fail_all_programmes: AtomicBool,
+    pub fail_channels: AtomicBool,
     pub seek_media: AtomicBool,
     pub replay_media: std::sync::Mutex<Option<String>>,
 }
@@ -131,7 +132,9 @@ pub fn response_for(request: &RequestRecord, address: SocketAddr, state: &Provid
         && (state.fail_all_programmes.load(Ordering::Relaxed)
             || (state.fail_bad_programmes.load(Ordering::Relaxed)
                 && request_body.contains("channelID=bad")));
-    let status_line = if programme_failure || route == "/fail.m3u8" {
+    let channel_failure =
+        state.fail_channels.load(Ordering::Relaxed) && route == "/EPG/jsp/getchannellistHWCU.jsp";
+    let status_line = if programme_failure || channel_failure || route == "/fail.m3u8" {
         "500 Internal Server Error"
     } else if !route.contains("/EPG/")
         && !route.contains("/EDS/")
