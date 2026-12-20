@@ -17,9 +17,11 @@ use tokio::{
 };
 use tower::ServiceExt;
 mod provider;
-use provider::{ProviderState, RequestRecord, read_request, response_for};
+pub use provider::read_request;
+use provider::{ProviderState, RequestRecord, response_for};
 
 pub struct Fixture {
+    pub state: Arc<AppState>,
     pub app: Router,
     pub snapshot: Arc<Snapshot>,
     pub snapshots: Arc<RwLock<Arc<Snapshot>>>,
@@ -34,6 +36,7 @@ pub struct Fixture {
 impl Fixture {
     pub fn stop(self) {
         let Fixture {
+            state,
             snapshot,
             snapshots,
             provider_state,
@@ -43,7 +46,7 @@ impl Fixture {
             shutdown,
             ..
         } = self;
-        drop((snapshot, snapshots, provider_state, guide_cache_path));
+        drop((state, snapshot, snapshots, provider_state, guide_cache_path));
         let _ = shutdown.send(true);
         provider.abort();
         refresh.abort();
@@ -51,6 +54,13 @@ impl Fixture {
 }
 
 pub async fn fixture() -> Fixture {
+    fixture_with_intercept(None).await
+}
+
+/// Transfers matching upstream sockets to the test after reading the request.
+pub async fn fixture_with_intercept(
+    intercept: Option<(&'static str, mpsc::Sender<tokio::net::TcpStream>)>,
+) -> Fixture {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -64,6 +74,14 @@ pub async fn fixture() -> Fixture {
             };
             let request = read_request(&mut stream).await.unwrap();
             provider_requests.lock().unwrap().push(request.clone());
+            if let Some((path, sender)) = &intercept
+                && request.path == *path
+            {
+                if sender.send(stream).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             let response = response_for(&request, address, &provider_state_for_task);
             stream.write_all(response.as_bytes()).await.unwrap();
         }
@@ -99,16 +117,24 @@ pub async fn fixture() -> Fixture {
     let snapshots = Arc::new(RwLock::new(Arc::clone(&snapshot)));
     let (refresh_tx, refresh_rx) = mpsc::channel(8);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let guide_status = Arc::new(RwLock::new(
+        iptv_media_server::status::GuideStatus::default(),
+    ));
     let refresh = tokio::spawn(refresh::run_loop(
         epg.clone(),
         config,
         zone,
-        Arc::clone(&snapshots),
+        refresh::RefreshState {
+            snapshot: Arc::clone(&snapshots),
+            guide: Arc::clone(&guide_status),
+        },
         refresh_rx,
         false,
         shutdown_rx,
     ));
     let state = Arc::new(AppState {
+        guide_status,
+        playback_status: Arc::default(),
         epg,
         snapshot: Arc::clone(&snapshots),
         tokens: TokenStore::default(),
@@ -118,7 +144,8 @@ pub async fn fixture() -> Fixture {
         refresh: refresh_tx,
     });
     Fixture {
-        app: router(state),
+        app: router(Arc::clone(&state)),
+        state,
         snapshot,
         snapshots,
         host: address.to_string(),
