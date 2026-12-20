@@ -51,6 +51,13 @@ impl Fixture {
 }
 
 pub async fn fixture() -> Fixture {
+    fixture_with_intercept(None).await
+}
+
+/// Transfers matching upstream sockets to the test after reading the request.
+pub async fn fixture_with_intercept(
+    intercept: Option<(&'static str, mpsc::Sender<tokio::net::TcpStream>)>,
+) -> Fixture {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -64,6 +71,14 @@ pub async fn fixture() -> Fixture {
             };
             let request = read_request(&mut stream).await.unwrap();
             provider_requests.lock().unwrap().push(request.clone());
+            if let Some((path, sender)) = &intercept
+                && request.path == *path
+            {
+                if sender.send(stream).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             let response = response_for(&request, address, &provider_state_for_task);
             stream.write_all(response.as_bytes()).await.unwrap();
         }

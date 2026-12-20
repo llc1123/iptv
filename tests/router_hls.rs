@@ -1,5 +1,8 @@
 mod support;
 
+#[path = "router_hls/cancellation.rs"]
+mod cancellation;
+
 use axum::{body::to_bytes, http::StatusCode};
 use support::{fixture, get, get_with_headers};
 
