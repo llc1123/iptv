@@ -144,9 +144,10 @@ async fn start(
     let guide_cache = GuideCache::new(config.guide_cache.clone());
     let cached = guide_cache.load();
     let cache_loaded = cached.is_some();
+    let guide_status = Arc::new(RwLock::new(crate::status::GuideStatus::default()));
     let (channels, programmes) = match cached {
         Some(programmes) => (epg.channels().await?, programmes),
-        None => refresh::refresh_once(&epg, &config, zone, None).await?,
+        None => refresh::refresh_once(&epg, &config, zone, None, &guide_status).await?,
     };
     let snapshot = Snapshot::new(
         channels,
@@ -155,16 +156,13 @@ async fn start(
         config.guide_past_days.saturating_add(1),
     );
     if !cache_loaded {
-        let programmes = snapshot.programmes_shared();
-        match tokio::task::spawn_blocking(move || guide_cache.save(&programmes)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "guide cache write failed"),
-            Err(error) => tracing::warn!(%error, "guide cache write failed"),
-        }
+        save_initial_cache(guide_cache, &snapshot).await;
     }
     let snapshots = Arc::new(RwLock::new(snapshot));
     let (refresh_tx, refresh_rx) = mpsc::channel(16);
     let state = Arc::new(AppState {
+        guide_status: Arc::clone(&guide_status),
+        playback_status: Arc::default(),
         epg: epg.clone(),
         snapshot: Arc::clone(&snapshots),
         tokens: TokenStore::default(),
@@ -177,7 +175,10 @@ async fn start(
         epg,
         config.clone(),
         zone,
-        snapshots,
+        refresh::RefreshState {
+            snapshot: snapshots,
+            guide: guide_status,
+        },
         refresh_rx,
         cache_loaded,
         shutdown_rx,
@@ -189,6 +190,15 @@ async fn start(
         refresh,
         renewal,
     })
+}
+
+async fn save_initial_cache(guide_cache: GuideCache, snapshot: &Snapshot) {
+    let programmes = snapshot.programmes_shared();
+    match tokio::task::spawn_blocking(move || guide_cache.save(&programmes)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "guide cache write failed"),
+        Err(error) => tracing::warn!(%error, "guide cache write failed"),
+    }
 }
 
 fn epg_mac(configured: Option<&str>, interface: crate::dhcp::MacAddress) -> String {

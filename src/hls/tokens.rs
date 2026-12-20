@@ -165,9 +165,20 @@ impl Entries {
 #[derive(Default)]
 pub struct TokenStore {
     entries: Mutex<Entries>,
+    capacity_failures: std::sync::atomic::AtomicU64,
 }
 
 impl TokenStore {
+    pub fn status(&self) -> serde_json::Value {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries.cleanup(Instant::now());
+        serde_json::json!({"entries": entries.by_token.len(), "capacity": CAPACITY,
+            "replay_sessions": entries.sessions.len(), "capacity_failures": self.capacity_failures.load(std::sync::atomic::Ordering::Relaxed)})
+    }
+
     /// Reuses each `(owner, url, suffix)` token. New replay requests get distinct
     /// sessions only after successful, nonempty registration. Expired sessions
     /// cannot be revived. Capacity failures preserve published replay resources.
@@ -178,6 +189,8 @@ impl TokenStore {
     ) -> Result<Vec<String>, TokenStoreError> {
         let unique: HashSet<_> = values.iter().collect();
         if unique.len() > CAPACITY {
+            self.capacity_failures
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Err(TokenStoreError::Capacity);
         }
         if values.iter().any(|(url, _)| url.len() > URL_MAX_BYTES) {
@@ -192,10 +205,11 @@ impl TokenStore {
         let owner = match context {
             PlaybackContext::Live => None,
             PlaybackContext::NewReplay(_) => Some(SessionId(
-                entries
-                    .next_session
-                    .checked_add(1)
-                    .ok_or(TokenStoreError::Capacity)?,
+                entries.next_session.checked_add(1).ok_or_else(|| {
+                    self.capacity_failures
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    TokenStoreError::Capacity
+                })?,
             )),
             PlaybackContext::Replay(id, _) => {
                 if !entries.sessions.contains_key(&id) {
@@ -220,7 +234,14 @@ impl TokenStore {
             pending.insert(value, token);
         }
         let protected = pending.values().map(String::as_str).collect();
-        entries.evict(missing, owner, &protected)?;
+        entries
+            .evict(missing, owner, &protected)
+            .inspect_err(|error| {
+                if *error == TokenStoreError::Capacity {
+                    self.capacity_failures
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            })?;
         let mut result = Vec::with_capacity(values.len());
         for value in values {
             let token = &pending[value];

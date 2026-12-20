@@ -24,11 +24,36 @@ const WINDOW_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 pub type RefreshReply = oneshot::Sender<Result<RefreshCounts, RequestError>>;
 
+pub struct RefreshState {
+    pub snapshot: Arc<RwLock<Arc<Snapshot>>>,
+    pub guide: Arc<RwLock<crate::status::GuideStatus>>,
+}
+
 pub async fn refresh_once(
     client: &EpgClient,
     config: &Config,
     zone: GuideZone,
     previous: Option<&[Programme]>,
+    status: &RwLock<crate::status::GuideStatus>,
+) -> Result<(Vec<BootChannel>, Vec<Programme>), EpgError> {
+    {
+        let mut status = status.write().await;
+        status.last_attempt_at = Some(chrono::Utc::now().to_rfc3339());
+        status.failed_windows = 0;
+    }
+    let result = refresh_windows(client, config, zone, previous, status).await;
+    if result.is_err() {
+        status.write().await.last_error = Some("provider_refresh_failed");
+    }
+    result
+}
+
+async fn refresh_windows(
+    client: &EpgClient,
+    config: &Config,
+    zone: GuideZone,
+    previous: Option<&[Programme]>,
+    status: &RwLock<crate::status::GuideStatus>,
 ) -> Result<(Vec<BootChannel>, Vec<Programme>), EpgError> {
     let channels = client.channels().await?;
     let windows = build_windows(
@@ -55,6 +80,7 @@ pub async fn refresh_once(
     let mut retained = Vec::new();
     let mut pending = requests;
     let mut fetched = 0_usize;
+    let mut failed = 0_usize;
     // The provider sheds load with HTTP 503; failed windows are retried a few
     // times with backoff and lower concurrency before falling back.
     for (round, concurrency) in WINDOW_ROUNDS.iter().enumerate() {
@@ -81,10 +107,19 @@ pub async fn refresh_once(
                 }
                 Err(EpgError::Status(503)) => pending.push(query),
                 Err(error) => {
+                    failed += 1;
                     tracing::debug!(%error, channel_id = %query.channel_id, "programme window failed");
                     retain_previous(&mut retained, previous, &query);
                 }
             }
+        }
+    }
+    {
+        let mut status = status.write().await;
+        status.failed_windows = failed + pending.len();
+        status.last_error = (status.failed_windows > 0).then_some("programme_windows_failed");
+        if fetched > 0 {
+            status.last_success_at = Some(chrono::Utc::now().to_rfc3339());
         }
     }
     if fetched == 0 {
@@ -156,7 +191,7 @@ pub async fn run_loop(
     client: EpgClient,
     config: Config,
     zone: GuideZone,
-    state: Arc<RwLock<Arc<Snapshot>>>,
+    state: RefreshState,
     mut requests: mpsc::Receiver<RefreshReply>,
     refresh_immediately: bool,
     mut shutdown: watch::Receiver<bool>,
@@ -187,11 +222,11 @@ pub async fn run_loop(
         if !trigger {
             continue;
         }
-        let previous = state.read().await;
+        let previous = state.snapshot.read().await;
         let previous_programmes = previous.programmes_shared();
         drop(previous);
         let result = tokio::select! {
-            result = refresh_once(&client, &config, zone, Some(&previous_programmes)) => result,
+            result = refresh_once(&client, &config, zone, Some(&previous_programmes), &state.guide) => result,
             () = shutdown_signal(&mut shutdown) => {
                 let error = RequestError::new("service", "service is shutting down");
                 for reply in replies {
@@ -213,7 +248,7 @@ pub async fn run_loop(
                     channels: snapshot.channels().len(),
                     guide_programmes: snapshot.programmes().len(),
                 };
-                *state.write().await = snapshot;
+                *state.snapshot.write().await = snapshot;
                 let cache = crate::guide::GuideCache::new(config.guide_cache.clone());
                 let cache_result =
                     match tokio::task::spawn_blocking(move || cache.save(&programmes)).await {

@@ -37,3 +37,4 @@ pub async fn run(config: config::Config) -> Result<(), Box<dyn std::error::Error
     }
     startup::run(config).await
 }
+pub mod status;

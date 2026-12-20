@@ -18,6 +18,7 @@ use reqwest::Url;
 
 pub(crate) async fn forward(state: &AppState, request: Request, resource: Resource) -> Response {
     let Ok(url) = Url::parse(&resource.url) else {
+        state.playback_status.failure();
         tracing::warn!("upstream HLS URL was invalid");
         return RequestError::new("hls-proxy", "invalid upstream URL").into_response();
     };
@@ -30,11 +31,13 @@ pub(crate) async fn forward(state: &AppState, request: Request, resource: Resour
     let response = match builder.send().await {
         Ok(response) => response,
         Err(error) => {
+            state.playback_status.failure();
             tracing::warn!(error = %error.without_url(), "upstream HLS request failed");
             return RequestError::new("hls-proxy", "upstream request failed").into_response();
         }
     };
     if !response.status().is_success() {
+        state.playback_status.failure();
         tracing::warn!(status = %response.status(), "upstream HLS returned failure status");
         return RequestError::new("hls-proxy", "upstream request returned failure status")
             .into_response();
@@ -52,6 +55,7 @@ pub(crate) async fn forward(state: &AppState, request: Request, resource: Resour
         let bytes = match read_playlist(response).await {
             Ok(bytes) => bytes,
             Err(detail) => {
+                state.playback_status.failure();
                 tracing::warn!(detail, "upstream HLS playlist unavailable");
                 return RequestError::new("hls-proxy", detail).into_response();
             }
@@ -90,13 +94,26 @@ pub(crate) async fn forward(state: &AppState, request: Request, resource: Resour
     {
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp2t"));
     }
-    let body = Body::from_stream(stream::unfold(response, |mut response| async {
-        match response.chunk().await {
-            Ok(Some(bytes)) => Some((Ok::<_, reqwest::Error>(bytes), response)),
-            Ok(None) => None,
-            Err(error) => Some((Err(error), response)),
-        }
-    }));
+    let guard =
+        (request.method() != axum::http::Method::HEAD).then(|| state.playback_status.begin());
+    let playback = std::sync::Arc::clone(&state.playback_status);
+    let body = Body::from_stream(stream::unfold(
+        Some((response, guard, playback)),
+        |state| async {
+            let (mut response, guard, playback) = state?;
+            match response.chunk().await {
+                Ok(Some(bytes)) => Some((
+                    Ok::<_, reqwest::Error>(bytes),
+                    Some((response, guard, playback)),
+                )),
+                Ok(None) => None,
+                Err(error) => {
+                    playback.failure();
+                    Some((Err(error), None))
+                }
+            }
+        },
+    ));
     (status, headers, body).into_response()
 }
 

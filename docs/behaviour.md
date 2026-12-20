@@ -142,3 +142,25 @@ so logos are the operator's to supply: a channel's logo is
 `tvg-logo`/`icon` pointing at `/logos/<channel-id>`; the rest get none. Files are
 checked on each feed render, so a logo added later appears after the next
 refresh.
+# Runtime status
+
+`GET /status` exposes only operational counts and refresh timestamps. `/healthz`
+keeps its existing semantics. Token entries and replay sessions exclude expired
+items, capacity is 10000, and capacity failures accumulate per rejected
+registration (including oversized batches).
+
+Guide `last_attempt_at` records provider refresh attempts; `last_success_at`
+updates only when at least one programme window is fetched successfully. Both
+are UTC timestamps or null. Loading cached programmes does not mark them fresh
+and triggers the existing immediate background refresh. `failed_windows` counts
+the latest refresh's final failed windows, including total failure; a retry that
+succeeds does not count. `last_error` is null on recovery or a fixed redacted
+category (`provider_refresh_failed` or `programme_windows_failed`). `channels`
+and `programmes` describe the current snapshot, retained when refresh fails.
+
+Playback `in_flight` counts upstream media response bodies until EOF, read error,
+or drop, excluding playlists and HEAD. It does not count viewers.
+`upstream_failures` accumulates playback URL lookup, send, non-2xx status,
+playlist read, and media chunk errors. Token expiry and local rewrite/seek errors
+are excluded. Counters reset on restart. Status never includes upstream URLs,
+token values, credentials, or programme text.
