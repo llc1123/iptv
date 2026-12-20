@@ -157,6 +157,8 @@ the latest refresh's final failed windows, including total failure; a retry that
 succeeds does not count. `last_error` is null on recovery or a fixed redacted
 category (`provider_refresh_failed` or `programme_windows_failed`). `channels`
 and `programmes` describe the current snapshot, retained when refresh fails.
+While a refresh is in flight, the last completed `failed_windows` value remains
+visible until the new attempt has a final result.
 
 Playback `in_flight` counts upstream media response bodies until EOF, read error,
 or drop, excluding playlists and HEAD. It does not count viewers.

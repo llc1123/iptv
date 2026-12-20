@@ -39,11 +39,18 @@ pub async fn refresh_once(
     {
         let mut status = status.write().await;
         status.last_attempt_at = Some(chrono::Utc::now().to_rfc3339());
-        status.failed_windows = 0;
+        // Keep the last completed result visible while this refresh is in
+        // flight. The window fetch below replaces it only when it has a final
+        // result, so polling /status cannot mistake an in-progress retry for
+        // a recovered guide.
+        status.last_error = None;
     }
     let result = refresh_windows(client, config, zone, previous, status).await;
     if result.is_err() {
-        status.write().await.last_error = Some("provider_refresh_failed");
+        let mut status = status.write().await;
+        if status.last_error.is_none() {
+            status.last_error = Some("provider_refresh_failed");
+        }
     }
     result
 }
