@@ -10,7 +10,7 @@ mod proxy;
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
-    http::StatusCode,
+    http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -108,6 +108,9 @@ async fn stream(
         return RequestError::new("epg-tvod", format!("channel {channel_id} has no replay"))
             .into_response();
     }
+    if request.method() == Method::HEAD {
+        return head_response("application/vnd.apple.mpegurl");
+    }
     match state.epg.hls_url(&channel_id).await {
         Ok(url) => {
             forward(
@@ -146,6 +149,9 @@ async fn replay(
         return RequestError::new("epg-replay", format!("unknown programme {programme_id}"))
             .into_response();
     };
+    if request.method() == Method::HEAD {
+        return head_response("application/vnd.apple.mpegurl");
+    }
     match state.epg.tvod_url(programme).await {
         Ok(url) => {
             forward(
@@ -206,6 +212,9 @@ async fn replay_at(state: &AppState, channel_id: &str, value: &str, request: Req
         )
         .into_response();
     };
+    if request.method() == Method::HEAD {
+        return head_response("application/vnd.apple.mpegurl");
+    }
     let offset = Duration::from_millis(timestamp.abs_diff(programme.start_time_ms));
     match state.epg.tvod_url(programme).await {
         Ok(url) => {
@@ -231,10 +240,31 @@ async fn resource(
     Path(token): Path<String>,
     request: Request,
 ) -> Response {
+    if request.method() == Method::HEAD {
+        return match state.tokens.peek(&token) {
+            Ok(resource) => {
+                let url = reqwest::Url::parse(&resource.url).ok();
+                let path = url.as_ref().map_or("", reqwest::Url::path);
+                let content_type = if path.to_ascii_lowercase().ends_with(".m3u8") {
+                    "application/vnd.apple.mpegurl"
+                } else if path.to_ascii_lowercase().ends_with(".ts") {
+                    "video/mp2t"
+                } else {
+                    "application/octet-stream"
+                };
+                head_response(content_type)
+            }
+            Err(_) => RequestError::new("hls-proxy", "playlist resource expired").into_response(),
+        };
+    }
     match state.tokens.resolve(&token) {
         Ok(resource) => forward(&state, request, resource).await,
         Err(_) => RequestError::new("hls-proxy", "playlist resource expired").into_response(),
     }
+}
+
+fn head_response(content_type: &'static str) -> Response {
+    (StatusCode::OK, [(header::CONTENT_TYPE, content_type)]).into_response()
 }
 
 fn route_component(value: &str) -> Option<String> {

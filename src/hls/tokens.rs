@@ -255,6 +255,38 @@ impl TokenStore {
         Ok(result)
     }
 
+    /// Reads an unexpired resource without renewing its token or replay session.
+    pub fn peek(&self, token: &str) -> Result<Resource, TokenStoreError> {
+        let entries = self
+            .entries
+            .lock()
+            .map_err(|_| TokenStoreError::Unavailable)?;
+        let entry = entries
+            .by_token
+            .get(token)
+            .ok_or(TokenStoreError::Unavailable)?;
+        let (deadline, context) = match entry.lifetime {
+            Lifetime::Live(deadline) => (deadline, PlaybackContext::Live),
+            Lifetime::Replay(id) => {
+                let session = entries
+                    .sessions
+                    .get(&id)
+                    .ok_or(TokenStoreError::Unavailable)?;
+                (
+                    session.deadline,
+                    PlaybackContext::Replay(id, session.offset),
+                )
+            }
+        };
+        if deadline <= Instant::now() {
+            return Err(TokenStoreError::Unavailable);
+        }
+        Ok(Resource {
+            url: entry.url.clone(),
+            context,
+        })
+    }
+
     /// Renews one live token or its entire replay session in constant time.
     pub fn resolve(&self, token: &str) -> Result<Resource, TokenStoreError> {
         let mut entries = self
