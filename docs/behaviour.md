@@ -73,6 +73,21 @@ succeeds when at least one window answered, and the failed count is logged, so a
 successful `POST /metadata/sync` or a completed refresh does not mean every
 window was fetched. Only a cycle where nothing succeeded is an error.
 
+## Playback HEAD probes
+
+`HEAD /stream/{channel}.m3u8`, `/replay/{channel}/{programme}.m3u8`,
+`/stream/{channel}.m3u8?utc=...` and `/catchup/{channel}.m3u8?utc=...`
+validate the same local channel, programme and start-time inputs as GET, then
+return 200 with an HLS Content-Type and an empty body. They do not obtain
+provider playback URLs, fetch or rewrite playlists, or register tokens.
+
+`HEAD /_hls/{token}` requires an existing, unexpired token and returns an empty
+body without fetching upstream or extending the token or replay session lifetime.
+Its Content-Type is inferred from the stored URL path: HLS for `.m3u8`,
+`video/mp2t` for `.ts`, and `application/octet-stream` otherwise. Unknown or
+expired tokens and invalid playback inputs retain their usual error responses.
+A successful HEAD confirms local validity, not provider availability.
+
 ## Catch-up start time
 
 Catch-up requests use `utc` (or the `start` alias) as the requested playback
