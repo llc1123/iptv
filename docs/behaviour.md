@@ -112,8 +112,12 @@ a longer pause requires opening the replay again to obtain fresh proxy links.
 Live playlists keep their existing per-resource idle expiry and URL reuse.
 The in-memory store remains bounded to 10,000 distinct resources. Registration
 reclaims expired sessions and resources, then evicts the oldest eligible live
-resources if needed. Active replay resources are retained; if the new resources
-still cannot fit, registration fails rather than breaking an existing replay.
+resources if needed, then evicts whole replay sessions in least-recently-used
+order. Accessing any resource refreshes its session's position in that order.
+The replay session being extended is protected from eviction. If its existing
+resources and the new resources cannot fit together, registration fails without
+evicting other published resources. Evicted sessions require opening the replay
+again to obtain fresh proxy links.
 
 ## Logo directory
 

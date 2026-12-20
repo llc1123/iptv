@@ -83,28 +83,76 @@ impl Entries {
         self.prune_index();
     }
 
-    /// Published replay resources are never evicted while their session is active.
-    fn evict(&mut self, incoming: usize, protected: &HashSet<&str>) -> Result<(), TokenStoreError> {
+    /// Frees room for `incoming` new entries. Live tokens go first, oldest
+    /// first; when that is not enough, the least recently used replay session
+    /// is dropped whole. The session being registered into is never evicted.
+    fn evict(
+        &mut self,
+        incoming: usize,
+        owner: Option<SessionId>,
+        protected: &HashSet<&str>,
+    ) -> Result<(), TokenStoreError> {
         let excess = (self.by_token.len() + incoming).saturating_sub(CAPACITY);
-        if excess > 0 {
-            let mut oldest: Vec<(Instant, String)> = self
-                .by_token
-                .iter()
-                .filter(|(token, _)| !protected.contains(token.as_str()))
-                .filter_map(|(token, entry)| match entry.lifetime {
-                    Lifetime::Live(deadline) => Some((deadline, token.clone())),
-                    Lifetime::Replay(_) => None,
-                })
-                .collect();
-            if oldest.len() < excess {
-                return Err(TokenStoreError::Capacity);
-            }
-            oldest.sort_unstable();
-            for (_, token) in oldest.into_iter().take(excess) {
-                self.by_token.remove(&token);
-            }
-            self.prune_index();
+        if excess == 0 {
+            return Ok(());
         }
+        // Check before removing anything: the owner's existing resources and
+        // reused live tokens must survive even when this batch cannot fit.
+        let reclaimable = self
+            .by_token
+            .iter()
+            .filter(|(token, entry)| match entry.lifetime {
+                Lifetime::Live(_) => !protected.contains(token.as_str()),
+                Lifetime::Replay(id) => Some(id) != owner,
+            })
+            .count();
+        if reclaimable < excess {
+            return Err(TokenStoreError::Capacity);
+        }
+        let mut removed = 0;
+        let mut oldest: Vec<(Instant, String)> = self
+            .by_token
+            .iter()
+            .filter(|(token, _)| !protected.contains(token.as_str()))
+            .filter_map(|(token, entry)| match entry.lifetime {
+                Lifetime::Live(deadline) => Some((deadline, token.clone())),
+                Lifetime::Replay(_) => None,
+            })
+            .collect();
+        oldest.sort_unstable();
+        for (_, token) in oldest {
+            if removed >= excess {
+                break;
+            }
+            self.by_token.remove(&token);
+            removed += 1;
+        }
+        if removed < excess {
+            let mut sessions: Vec<(Instant, SessionId)> = self
+                .sessions
+                .iter()
+                .filter(|(id, _)| Some(**id) != owner)
+                .map(|(id, session)| (session.deadline, *id))
+                .collect();
+            sessions.sort_unstable_by_key(|(deadline, id)| (*deadline, id.0));
+            for (_, id) in sessions {
+                if removed >= excess {
+                    break;
+                }
+                removed += self
+                    .by_token
+                    .values()
+                    .filter(
+                        |entry| matches!(entry.lifetime, Lifetime::Replay(owner) if owner == id),
+                    )
+                    .count();
+                self.by_token.retain(
+                    |_, entry| !matches!(entry.lifetime, Lifetime::Replay(owner) if owner == id),
+                );
+                self.sessions.remove(&id);
+            }
+        }
+        self.prune_index();
         Ok(())
     }
 
@@ -172,7 +220,7 @@ impl TokenStore {
             pending.insert(value, token);
         }
         let protected = pending.values().map(String::as_str).collect();
-        entries.evict(missing, &protected)?;
+        entries.evict(missing, owner, &protected)?;
         let mut result = Vec::with_capacity(values.len());
         for value in values {
             let token = &pending[value];
