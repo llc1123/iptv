@@ -115,3 +115,20 @@ logos.
   session per subscription, guide refresh, logos.
 - [docs/openwrt.md](docs/openwrt.md) — packages, netifd mode, LuCI application.
 - [docs/development.md](docs/development.md) — the gate, live tests, CI, automerge.
+# Runtime status
+
+`GET /status` returns JSON with `tokens`, `guide`, and `playback` objects.
+`tokens.entries` and `replay_sessions` count only unexpired resources; `capacity`
+is 10000 and `capacity_failures` counts rejected registrations, including oversized
+batches. Guide fields are `last_attempt_at`, `last_success_at` (UTC timestamps or
+null), `last_error` (a fixed, redacted category or null), `failed_windows`,
+`channels`, and `programmes`. Cached startup leaves `last_success_at` null until
+a provider refresh successfully fetches at least one window. Failed windows are
+counted after retries; a failed refresh keeps the previous snapshot.
+
+`playback.in_flight` counts live upstream media response bodies, excluding
+playlists and HEAD; it is not a viewer count. `upstream_failures` counts playback
+URL lookup, upstream send/status, playlist read, and media read failures. Expired
+tokens and local rewrite/seek failures do not increment it. Counters reset on
+restart. The response contains no upstream URLs, tokens, credentials, or programme
+text. `/healthz` retains its existing meaning.

@@ -20,6 +20,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{RwLock, mpsc, oneshot};
 
 pub struct AppState {
+    pub guide_status: Arc<RwLock<crate::status::GuideStatus>>,
+    pub playback_status: Arc<crate::status::PlaybackStatus>,
     pub epg: EpgClient,
     pub snapshot: Arc<RwLock<Arc<Snapshot>>>,
     pub tokens: TokenStore,
@@ -34,6 +36,7 @@ pub struct AppState {
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/status", get(status))
         .route("/channels.m3u", get(channels))
         .route("/xmltv.xml", get(xmltv))
         .route("/logos/{channel_id}", get(logo))
@@ -43,6 +46,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/catchup/{*channel_id}", get(catchup))
         .route("/_hls/{token}", get(resource))
         .with_state(state)
+}
+
+async fn status(State(state): State<Arc<AppState>>) -> Response {
+    let tokens = state.tokens.status();
+    let guide = state.guide_status.read().await;
+    let snapshot = state.snapshot.read().await;
+    let (in_flight, upstream_failures) = state.playback_status.counts();
+    let mut guide = serde_json::to_value(&*guide).unwrap_or_default();
+    guide["channels"] = snapshot.channels().len().into();
+    guide["programmes"] = snapshot.programmes().len().into();
+    Json(serde_json::json!({"tokens": tokens, "guide": guide,
+        "playback": {"in_flight": in_flight, "upstream_failures": upstream_failures}}))
+    .into_response()
 }
 
 async fn sync(State(state): State<Arc<AppState>>) -> Result<Response, RequestError> {
@@ -125,6 +141,7 @@ async fn stream(
         }
         Err(error) => {
             tracing::warn!(%error, channel_id, "live HLS URL lookup failed");
+            state.playback_status.failure();
             RequestError::new("epg-tvod", error.to_string()).into_response()
         }
     }
@@ -166,6 +183,7 @@ async fn replay(
         }
         Err(error) => {
             tracing::warn!(%error, channel_id, "replay URL lookup failed");
+            state.playback_status.failure();
             RequestError::new("epg-replay", error.to_string()).into_response()
         }
     }
@@ -230,6 +248,7 @@ async fn replay_at(state: &AppState, channel_id: &str, value: &str, request: Req
         }
         Err(error) => {
             tracing::warn!(%error, channel_id, "catch-up URL lookup failed");
+            state.playback_status.failure();
             RequestError::new("epg-replay", error.to_string()).into_response()
         }
     }
